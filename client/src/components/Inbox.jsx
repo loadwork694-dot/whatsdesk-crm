@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
 import { Inbox as InboxIcon, LogOut, Megaphone, MessageCircle, Settings2, Users } from 'lucide-react';
 import { io } from 'socket.io-client';
@@ -24,6 +24,11 @@ export default function Inbox() {
   const [mobileContactOpen, setMobileContactOpen] = useState(false);
   const [loadError, setLoadError] = useState('');
 
+  const selectedIdRef = useRef(selectedId);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
   const loadConversations = useCallback(async () => {
     const params = {};
     if (filter.status) params.status = filter.status;
@@ -46,8 +51,8 @@ export default function Inbox() {
 
   const refreshSelected = useCallback(() => {
     loadConversations().catch((error) => setLoadError(error.response?.data?.message || 'Could not refresh inbox.'));
-    if (selectedId) loadConversation(selectedId);
-  }, [loadConversation, loadConversations, selectedId]);
+    if (selectedIdRef.current) loadConversation(selectedIdRef.current);
+  }, [loadConversation, loadConversations]);
 
   useEffect(() => {
     loadConversations().catch((error) => setLoadError(error.response?.data?.message || 'Could not load inbox.'));
@@ -57,15 +62,19 @@ export default function Inbox() {
     });
   }, [loadConversations, user]);
 
-  useEffect(() => { if (selectedId) loadConversation(selectedId); }, [selectedId, loadConversation]);
+  useEffect(() => {
+    if (selectedId) loadConversation(selectedId);
+  }, [selectedId, loadConversation]);
 
   useEffect(() => {
-    const socket = io(import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000', {
+    const socketUrl = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+    const socket = io(socketUrl, {
       auth: { token: localStorage.getItem('whatsdesk-token') },
       transports: ['websocket', 'polling']
     });
+
     socket.on('new_message', (event) => {
-      if (event.conversationId !== selectedId) return;
+      if (String(event.conversationId) !== String(selectedIdRef.current)) return;
       setSelected((current) => {
         if (!current) return current;
         const messages = current.messages || [];
@@ -78,22 +87,30 @@ export default function Inbox() {
         };
       });
     });
+
     socket.on('conversation_updated', (conversation) => {
       loadConversations().catch((error) => setLoadError(error.message));
-      if (conversation._id === selectedId) loadConversation(selectedId);
+      if (String(conversation._id) === String(selectedIdRef.current)) {
+        loadConversation(selectedIdRef.current);
+      }
     });
+
     socket.on('message_status_updated', ({ conversationId, message }) => {
-      if (conversationId !== selectedId) return;
+      if (String(conversationId) !== String(selectedIdRef.current)) return;
       setSelected((current) => current && ({
         ...current,
         messages: current.messages.map((item) => item._id === message._id ? { ...item, status: message.status, error: message.error } : item)
       }));
     });
+
     socket.on('connect_error', (error) => {
-      if (error.message !== 'Authentication required') setLoadError(`Live updates unavailable: ${error.message}`);
+      if (error.message !== 'Authentication required') {
+        setLoadError(`Live updates unavailable: ${error.message}`);
+      }
     });
+
     return () => socket.disconnect();
-  }, [loadConversation, loadConversations, selectedId]);
+  }, [loadConversation, loadConversations]);
 
   async function changeStatus(status) {
     try { await api.patch(`/conversations/${selectedId}`, { status }); refreshSelected(); }
