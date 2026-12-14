@@ -40,7 +40,10 @@ export default function Inbox() {
   }, [filter]);
 
   const loadConversation = useCallback(async (id) => {
-    if (!id) { setSelected(null); return; }
+    if (!id) {
+      setSelected(null);
+      return;
+    }
     try {
       const { data } = await api.get(`/conversations/${id}`);
       setSelected({ ...data.conversation, messages: data.messages });
@@ -50,15 +53,21 @@ export default function Inbox() {
   }, []);
 
   const refreshSelected = useCallback(() => {
-    loadConversations().catch((error) => setLoadError(error.response?.data?.message || 'Could not refresh inbox.'));
+    loadConversations().catch((error) =>
+      setLoadError(error.response?.data?.message || 'Could not refresh inbox.')
+    );
     if (selectedIdRef.current) loadConversation(selectedIdRef.current);
   }, [loadConversation, loadConversations]);
 
   useEffect(() => {
-    loadConversations().catch((error) => setLoadError(error.response?.data?.message || 'Could not load inbox.'));
+    loadConversations().catch((error) =>
+      setLoadError(error.response?.data?.message || 'Could not load inbox.')
+    );
     api.get('/tags').then(({ data }) => setTags(data.tags)).catch(() => {});
     api.get('/auth/agents').then(({ data }) => setAgents(data.agents)).catch(() => {
-      if (user.role !== 'admin') setAgents([{ _id: user.id, name: user.name, role: user.role }]);
+      if (user.role !== 'admin') {
+        setAgents([{ _id: user.id, name: user.name, role: user.role }]);
+      }
     });
   }, [loadConversations, user]);
 
@@ -74,33 +83,43 @@ export default function Inbox() {
     });
 
     socket.on('new_message', (event) => {
-      if (String(event.conversationId) !== String(selectedIdRef.current)) return;
-      setSelected((current) => {
-        if (!current) return current;
-        const messages = current.messages || [];
-        const exists = messages.some((message) => message._id === event.message._id);
-        return {
-          ...current,
-          messages: exists
-            ? messages.map((message) => message._id === event.message._id ? event.message : message)
-            : [...messages, event.message].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))
-        };
-      });
+      const incomingConvId = String(event.conversationId || '');
+      const activeConvId = String(selectedIdRef.current || '');
+
+      if (activeConvId && incomingConvId === activeConvId) {
+        setSelected((current) => {
+          if (!current) return current;
+          const messages = current.messages || [];
+          const exists = messages.some((message) => String(message._id) === String(event.message._id));
+          if (exists) return current;
+          return {
+            ...current,
+            messages: [...messages, event.message].sort(
+              (a, b) => new Date(a.timestamp) - new Date(b.timestamp)
+            )
+          };
+        });
+      }
     });
 
-    socket.on('conversation_updated', (conversation) => {
+    socket.on('conversation_updated', () => {
       loadConversations().catch((error) => setLoadError(error.message));
-      if (String(conversation._id) === String(selectedIdRef.current)) {
-        loadConversation(selectedIdRef.current);
-      }
     });
 
     socket.on('message_status_updated', ({ conversationId, message }) => {
       if (String(conversationId) !== String(selectedIdRef.current)) return;
-      setSelected((current) => current && ({
-        ...current,
-        messages: current.messages.map((item) => item._id === message._id ? { ...item, status: message.status, error: message.error } : item)
-      }));
+      setSelected((current) =>
+        current
+          ? {
+              ...current,
+              messages: (current.messages || []).map((item) =>
+                String(item._id) === String(message._id)
+                  ? { ...item, status: message.status, error: message.error }
+                  : item
+              )
+            }
+          : current
+      );
     });
 
     socket.on('connect_error', (error) => {
@@ -109,40 +128,170 @@ export default function Inbox() {
       }
     });
 
-    return () => socket.disconnect();
-  }, [loadConversation, loadConversations]);
+    return () => {
+      socket.off('new_message');
+      socket.off('conversation_updated');
+      socket.off('message_status_updated');
+      socket.off('connect_error');
+      socket.disconnect();
+    };
+  }, [loadConversations]);
 
   async function changeStatus(status) {
-    try { await api.patch(`/conversations/${selectedId}`, { status }); refreshSelected(); }
-    catch (error) { setLoadError(error.response?.data?.message || 'Could not update conversation status.'); }
+    try {
+      await api.patch(`/conversations/${selectedId}`, { status });
+      refreshSelected();
+    } catch (error) {
+      setLoadError(error.response?.data?.message || 'Could not update conversation status.');
+    }
   }
 
   return (
     <div className="app-shell">
       <aside className="app-rail">
-        <div className="rail-brand"><span className="brand-mark"><MessageCircle size={21} /></span></div>
-        <div className="rail-nav">
-          <NavLink to="/" end className={({ isActive }) => `rail-link ${isActive ? 'active' : ''}`} title="Inbox"><InboxIcon size={20} /><span>Inbox</span></NavLink>
-          <NavLink to="/broadcasts" className={({ isActive }) => `rail-link ${isActive ? 'active' : ''}`} title="Broadcasts"><Megaphone size={19} /><span>Broadcasts</span></NavLink>
-          {user.role === 'admin' && <NavLink to="/settings" className={({ isActive }) => `rail-link ${isActive ? 'active' : ''}`} title="Team settings"><Users size={19} /><span>Team</span></NavLink>}
+        <div className="rail-brand">
+          <span className="brand-mark">
+            <MessageCircle size={21} />
+          </span>
         </div>
-        <div className="rail-bottom"><span className="rail-user-avatar" title={`${user.name} · ${user.role}`}>{user.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><button className="rail-logout" onClick={logout} title="Sign out"><LogOut size={18} /></button></div>
+        <div className="rail-nav">
+          <NavLink
+            to="/"
+            end
+            className={({ isActive }) => `rail-link ${isActive ? 'active' : ''}`}
+            title="Inbox"
+          >
+            <InboxIcon size={20} />
+            <span>Inbox</span>
+          </NavLink>
+          <NavLink
+            to="/broadcasts"
+            className={({ isActive }) => `rail-link ${isActive ? 'active' : ''}`}
+            title="Broadcasts"
+          >
+            <Megaphone size={19} />
+            <span>Broadcasts</span>
+          </NavLink>
+          {user.role === 'admin' && (
+            <NavLink
+              to="/settings"
+              className={({ isActive }) => `rail-link ${isActive ? 'active' : ''}`}
+              title="Team settings"
+            >
+              <Users size={19} />
+              <span>Team</span>
+            </NavLink>
+          )}
+        </div>
+        <div className="rail-bottom">
+          <span
+            className="rail-user-avatar"
+            title={`${user.name} · ${user.role}`}
+          >
+            {user.name
+              .split(/\s+/)
+              .map((part) => part[0])
+              .join('')
+              .slice(0, 2)
+              .toUpperCase()}
+          </span>
+          <button className="rail-logout" onClick={logout} title="Sign out">
+            <LogOut size={18} />
+          </button>
+        </div>
       </aside>
       <Routes>
-        <Route path="/" element={
-          <div className="inbox-layout">
-            <div className={`list-column ${mobileListOpen ? 'mobile-open' : ''}`}><ConversationList conversations={conversations} selectedId={selectedId} onSelect={(id) => { setSelectedId(id); setMobileListOpen(false); }} filter={filter} setFilter={setFilter} search={search} setSearch={setSearch} tags={tags} user={user} /></div>
-            <main className={`thread-column ${!mobileListOpen ? 'mobile-visible' : ''}`}>
-              {loadError && <div className="load-error" role="alert">{loadError}<button onClick={() => setLoadError('')}>×</button></div>}
-              <div className="thread-status-actions">{selected && <div className="status-actions"><span>Mark as</span>{selected.status !== 'open' && <button onClick={() => changeStatus('open')}>Open</button>}{selected.status !== 'pending' && <button onClick={() => changeStatus('pending')}>Pending</button>}{selected.status !== 'closed' && <button onClick={() => changeStatus('closed')}>Close</button>}</div>}<button className="mobile-back" onClick={() => setMobileListOpen(true)}>← Conversations</button></div>
-              <ChatThread conversation={selected} messages={selected?.messages || []} onRefresh={refreshSelected} onShowContact={() => setMobileContactOpen(true)} />
-            </main>
-            <ContactPanel conversation={selected} agents={agents} onUpdated={refreshSelected} mobileOpen={mobileContactOpen} onClose={() => setMobileContactOpen(false)} />
-          </div>
-        } />
+        <Route
+          path="/"
+          element={
+            <div className="inbox-layout">
+              <div className={`list-column ${mobileListOpen ? 'mobile-open' : ''}`}>
+                <ConversationList
+                  conversations={conversations}
+                  selectedId={selectedId}
+                  onSelect={(id) => {
+                    setSelectedId(id);
+                    setMobileListOpen(false);
+                  }}
+                  filter={filter}
+                  setFilter={setFilter}
+                  search={search}
+                  setSearch={setSearch}
+                  tags={tags}
+                  user={user}
+                />
+              </div>
+              <main className={`thread-column ${!mobileListOpen ? 'mobile-visible' : ''}`}>
+                {loadError && (
+                  <div className="load-error" role="alert">
+                    {loadError}
+                    <button onClick={() => setLoadError('')}>×</button>
+                  </div>
+                )}
+                <div className="thread-status-actions">
+                  {selected && (
+                    <div className="status-actions">
+                      <span>Mark as</span>
+                      {selected.status !== 'open' && (
+                        <button onClick={() => changeStatus('open')}>Open</button>
+                      )}
+                      {selected.status !== 'pending' && (
+                        <button onClick={() => changeStatus('pending')}>Pending</button>
+                      )}
+                      {selected.status !== 'closed' && (
+                        <button onClick={() => changeStatus('closed')}>Close</button>
+                      )}
+                    </div>
+                  )}
+                  <button className="mobile-back" onClick={() => setMobileListOpen(true)}>
+                    ← Conversations
+                  </button>
+                </div>
+                <ChatThread
+                  conversation={selected}
+                  messages={selected?.messages || []}
+                  onRefresh={refreshSelected}
+                  onShowContact={() => setMobileContactOpen(true)}
+                />
+              </main>
+              <ContactPanel
+                conversation={selected}
+                agents={agents}
+                onUpdated={refreshSelected}
+                mobileOpen={mobileContactOpen}
+                onClose={() => setMobileContactOpen(false)}
+              />
+            </div>
+          }
+        />
         <Route path="/broadcasts" element={<Broadcasts onBack={() => navigate('/')} />} />
-        <Route path="/settings" element={user.role === 'admin' ? <Admin onBack={() => navigate('/')} user={user} /> : <div className="access-denied"><Settings2 /><h2>Admin access required</h2><button className="primary-button" onClick={() => navigate('/')}>Back to inbox</button></div>} />
-        <Route path="*" element={<div className="access-denied"><h2>Page not found</h2><button className="primary-button" onClick={() => navigate('/')}>Back to inbox</button></div>} />
+        <Route
+          path="/settings"
+          element={
+            user.role === 'admin' ? (
+              <Admin onBack={() => navigate('/')} user={user} />
+            ) : (
+              <div className="access-denied">
+                <Settings2 />
+                <h2>Admin access required</h2>
+                <button className="primary-button" onClick={() => navigate('/')}>
+                  Back to inbox
+                </button>
+              </div>
+            )
+          }
+        />
+        <Route
+          path="*"
+          element={
+            <div className="access-denied">
+              <h2>Page not found</h2>
+              <button className="primary-button" onClick={() => navigate('/')}>
+                Back to inbox
+              </button>
+            </div>
+          }
+        />
       </Routes>
     </div>
   );
