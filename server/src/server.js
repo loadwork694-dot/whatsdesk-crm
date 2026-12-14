@@ -57,6 +57,19 @@ io.use(async (socket, next) => {
 });
 io.on('connection', (socket) => {
   socket.join('team-inbox');
+  console.info('[Socket.IO] client connected', {
+    socketId: socket.id,
+    connectedClients: io.engine.clientsCount,
+    processId: process.pid
+  });
+  socket.on('disconnect', (reason) => {
+    console.info('[Socket.IO] client disconnected', {
+      socketId: socket.id,
+      reason,
+      connectedClients: io.engine.clientsCount,
+      processId: process.pid
+    });
+  });
 });
 
 const port = Number(process.env.PORT || 5000);

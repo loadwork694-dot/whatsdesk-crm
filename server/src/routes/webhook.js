@@ -36,6 +36,10 @@ router.post('/', async (req, res) => {
         }
         for (const incoming of value.messages || []) {
           if (!incoming.from || !incoming.id) continue;
+          console.info('[WhatsApp webhook] inbound message received', {
+            messageId: incoming.id,
+            processId: process.pid
+          });
           if (await Message.exists({ waMessageId: incoming.id })) continue;
           const waId = incoming.from;
           const profileName = profiles.get(waId) || '';
@@ -90,7 +94,19 @@ router.post('/', async (req, res) => {
             .populate('assignedTo', 'name email role');
           const savedMessage = await message.populate('sentBy', 'name');
           const io = req.app.get('io');
+          console.info('[WhatsApp webhook] emitting new_message', {
+            conversationId: conversation.id,
+            messageId: savedMessage.id,
+            connectedClients: io.engine.clientsCount,
+            processId: process.pid
+          });
           io.emit('new_message', { conversationId: conversation.id, message: savedMessage });
+          console.info('[WhatsApp webhook] emitted new_message', {
+            conversationId: conversation.id,
+            messageId: savedMessage.id,
+            connectedClients: io.engine.clientsCount,
+            processId: process.pid
+          });
           io.emit('conversation_updated', populated);
           const currentAssignee = populated.assignedTo ? String(populated.assignedTo._id) : '';
           if ((isNewConversation || routing.matched) && currentAssignee !== previousAssignee) {

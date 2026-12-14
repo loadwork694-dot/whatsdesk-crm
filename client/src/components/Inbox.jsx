@@ -10,6 +10,28 @@ import ContactPanel from './ContactPanel.jsx';
 import Broadcasts from './Broadcasts.jsx';
 import Admin from './Admin.jsx';
 
+function matchesInboxFilter(conversation, filter, userId) {
+  if (filter.status && conversation.status !== filter.status) return false;
+  if (filter.tag && !conversation.tags?.includes(filter.tag)) return false;
+  if (filter.mine) {
+    const assignedTo = conversation.assignedTo;
+    const assignedId = assignedTo && typeof assignedTo === 'object' ? assignedTo._id : assignedTo;
+    if (String(assignedId || '') !== String(userId)) return false;
+  }
+  return true;
+}
+
+function upsertConversation(conversations, conversation, filter, userId) {
+  const id = String(conversation?._id || conversation?.id || '');
+  if (!id) return conversations;
+  if (!matchesInboxFilter(conversation, filter, userId)) {
+    return conversations.filter((item) => String(item._id) !== id);
+  }
+  return [conversation, ...conversations.filter((item) => String(item._id) !== id)]
+    .sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0))
+    .slice(0, 150);
+}
+
 export default function Inbox() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -25,9 +47,13 @@ export default function Inbox() {
   const [loadError, setLoadError] = useState('');
 
   const selectedIdRef = useRef(selectedId);
+  const filterRef = useRef(filter);
+  const userIdRef = useRef(user.id);
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+  filterRef.current = filter;
+  userIdRef.current = user.id;
 
   const loadConversations = useCallback(async () => {
     const params = {};
@@ -86,6 +112,16 @@ export default function Inbox() {
       const incomingConvId = String(event.conversationId || '');
       const activeConvId = String(selectedIdRef.current || '');
 
+      setConversations((current) => {
+        const existing = current.find((item) => String(item._id) === incomingConvId);
+        if (!existing) return current;
+        return upsertConversation(current, {
+          ...existing,
+          lastMessage: event.message.body,
+          lastMessageAt: event.message.timestamp
+        }, filterRef.current, userIdRef.current);
+      });
+
       if (activeConvId && incomingConvId === activeConvId) {
         setSelected((current) => {
           if (!current) return current;
@@ -102,8 +138,19 @@ export default function Inbox() {
       }
     });
 
-    socket.on('conversation_updated', () => {
-      loadConversations().catch((error) => setLoadError(error.message));
+    socket.on('conversation_updated', (conversation) => {
+      const conversationId = String(conversation?._id || conversation?.id || '');
+      if (!conversationId) return;
+      setConversations((current) =>
+        upsertConversation(current, conversation, filterRef.current, userIdRef.current)
+      );
+      if (conversationId === String(selectedIdRef.current || '')) {
+        setSelected((current) =>
+          current
+            ? { ...conversation, messages: current.messages || [] }
+            : current
+        );
+      }
     });
 
     socket.on('message_status_updated', ({ conversationId, message }) => {
@@ -135,7 +182,7 @@ export default function Inbox() {
       socket.off('connect_error');
       socket.disconnect();
     };
-  }, [loadConversations]);
+  }, []);
 
   async function changeStatus(status) {
     try {
